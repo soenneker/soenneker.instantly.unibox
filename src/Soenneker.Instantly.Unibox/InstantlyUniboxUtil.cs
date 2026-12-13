@@ -36,7 +36,7 @@ public sealed class InstantlyUniboxUtil : IInstantlyUniboxUtil
     public async ValueTask<List<Email>?> GetList(InstantlyEmailRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (_log && request.CampaignId.Populated())
+        if (_log && request.CampaignId.Populated() && _logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("Getting emails from Instantly... Campaign: {campaign}, Lead: {lead}", request.CampaignId,
                 request.Lead);
 
