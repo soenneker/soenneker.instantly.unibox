@@ -8,6 +8,7 @@ using Soenneker.Extensions.Enumerable;
 using Soenneker.Instantly.ClientUtil.Abstract;
 using Soenneker.Instantly.OpenApiClient.Api.V2.Emails;
 using System;
+using Microsoft.Kiota.Abstractions;
 using Soenneker.Instantly.OpenApiClient;
 using Soenneker.Extensions.ValueTask;
 using System.Collections.Generic;
@@ -19,6 +20,9 @@ namespace Soenneker.Instantly.Unibox;
 /// <inheritdoc cref="IInstantlyUniboxUtil" />
 public sealed class InstantlyUniboxUtil : IInstantlyUniboxUtil
 {
+    private static readonly Action<ILogger, string?, string?, Exception?> _logGetList =
+        LoggerMessage.Define<string?, string?>(LogLevel.Debug, default, "Getting emails from Instantly... Campaign: {campaign}, Lead: {lead}");
+
     private readonly IInstantlyOpenApiClientUtil _instantlyClient;
     private readonly ILogger<InstantlyUniboxUtil> _logger;
 
@@ -30,44 +34,46 @@ public sealed class InstantlyUniboxUtil : IInstantlyUniboxUtil
         _instantlyClient = instantlyClient;
         _logger = logger;
 
-        _log = config.GetValue<bool>("Instantly:LogEnabled");
+        string? value = config["Instantly:LogEnabled"];
+        _log = bool.TryParse(value, out bool enabled) ? enabled : config.GetValue<bool>("Instantly:LogEnabled");
     }
 
     public async ValueTask<List<Email>?> GetList(InstantlyEmailRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (_log && request.CampaignId.Populated() && _logger.IsEnabled(LogLevel.Debug))
-            _logger.LogDebug("Getting emails from Instantly... Campaign: {campaign}, Lead: {lead}", request.CampaignId,
-                request.Lead);
+        if (_log && request.CampaignId.Populated())
+            _logGetList(_logger, request.CampaignId, request.Lead, null);
 
         InstantlyOpenApiClient client = await _instantlyClient.Get(cancellationToken).NoSync();
 
-        ListEmail200Response? response = await client.Api.V2.Emails.GetAsync(config =>
-        {
-            if (request.CampaignId.Populated())
-                config.QueryParameters.CampaignId = request.CampaignId;
+        bool filtered = request.CampaignId.Populated() || request.Lead.Populated() || request.PreviewOnly.HasValue ||
+                        request.EmailType is not null || request.SentEmails == true || request.LatestOfThread.HasValue || request.PageTrail.Populated();
 
-            if (request.Lead.Populated())
-                config.QueryParameters.Lead = request.Lead;
-
-            if (request.PreviewOnly.HasValue)
-                config.QueryParameters.PreviewOnly = request.PreviewOnly.Value;
-
-            if (request.EmailType != null)
-                config.QueryParameters.EmailType = request.EmailType.Value;
-            else if (request.SentEmails == true)
-                config.QueryParameters.EmailType = ListEmailEmailTypeParameter.Sent;
-
-            if (request.LatestOfThread.HasValue)
-                config.QueryParameters.LatestOfThread = request.LatestOfThread.Value;
-
-            if (request.PageTrail.Populated())
-                config.QueryParameters.StartingAfter = request.PageTrail;
-        }, cancellationToken).NoSync();
-
-        if (response == null)
-            return null;
-
-        return response.Items;
+        ListEmail200Response? response = await client.Api.V2.Emails.GetAsync(filtered ? ConfigureEmails(request) : null, cancellationToken).NoSync();
+        return response?.Items;
     }
+
+    private static Action<RequestConfiguration<EmailsRequestBuilder.EmailsRequestBuilderGetQueryParameters>>
+        ConfigureEmails(InstantlyEmailRequest request) => config =>
+    {
+        if (request.CampaignId.Populated())
+            config.QueryParameters.CampaignId = request.CampaignId;
+
+        if (request.Lead.Populated())
+            config.QueryParameters.Lead = request.Lead;
+
+        if (request.PreviewOnly.HasValue)
+            config.QueryParameters.PreviewOnly = request.PreviewOnly.Value;
+
+        if (request.EmailType != null)
+            config.QueryParameters.EmailType = request.EmailType.Value;
+        else if (request.SentEmails == true)
+            config.QueryParameters.EmailType = ListEmailEmailTypeParameter.Sent;
+
+        if (request.LatestOfThread.HasValue)
+            config.QueryParameters.LatestOfThread = request.LatestOfThread.Value;
+
+        if (request.PageTrail.Populated())
+            config.QueryParameters.StartingAfter = request.PageTrail;
+    };
 }
